@@ -1,0 +1,310 @@
+---
+title: "Pipeline API"
+description: "API reference for WanVideoPipeline — the core Game Editing inference pipeline"
+---
+
+`WanVideoPipeline` is the central inference class in AlayaRenderer's Game Editing stack. It orchestrates text encoding, noise initialization, G-buffer conditioning, denoising, and VAE decoding through a composable unit system.
+
+## Class: `WanVideoPipeline`
+
+### Constructor
+
+```python
+WanVideoPipeline(device="cuda", torch_dtype=torch.bfloat16)
+```
+
+Initializes the pipeline with device placement and dtype settings. Also sets up the `FlowMatchScheduler`, all model slots (`dit`, `vae`, `text_encoder`, etc.), and the default unit list.
+
+<ParamField path="device" type="str | torch.device" default="cuda">
+  Target device for model execution. Detected automatically via `get_device_type()` if not specified. Typically `"cuda"` for GPU inference.
+</ParamField>
+
+<ParamField path="torch_dtype" type="torch.dtype" default="torch.bfloat16">
+  Floating-point precision for all models. `torch.bfloat16` is recommended for VRAM efficiency on modern GPUs.
+</ParamField>
+
+---
+
+### `from_pretrained` (class method)
+
+```python
+WanVideoPipeline.from_pretrained(
+    torch_dtype=torch.bfloat16,
+    device="cuda",
+    model_configs=[...],
+)
+```
+
+Loads a `WanVideoPipeline` from local checkpoint files. This is the standard way to construct a pipeline.
+
+<ParamField path="torch_dtype" type="torch.dtype" default="torch.bfloat16">
+  Floating-point dtype passed to all loaded models.
+</ParamField>
+
+<ParamField path="device" type="str | torch.device" default="cuda">
+  Device used for inference.
+</ParamField>
+
+<ParamField path="model_configs" type="list[ModelConfig]" required>
+  Ordered list of `ModelConfig` objects describing each checkpoint to load. The pipeline auto-detects model types (DiT, T5 encoder, VAE, etc.) from each checkpoint's architecture.
+</ParamField>
+
+<ParamField path="tokenizer_config" type="ModelConfig">
+  Config for the UMT5-XXL tokenizer. Defaults to downloading from `Wan-AI/Wan2.1-T2V-1.3B`. Pass `None` to skip.
+</ParamField>
+
+<ParamField path="use_usp" type="bool" default="false">
+  Enables Unified Sequence Parallel (USP) for multi-GPU tensor parallelism. Requires `xfuser`.
+</ParamField>
+
+<ParamField path="vram_limit" type="float">
+  Optional VRAM limit in GB. Controls automatic VRAM management behavior during loading.
+</ParamField>
+
+<ParamField path="redirect_common_files" type="bool" default="true">
+  Redirects common `.pth` model filenames to pre-converted `.safetensors` versions to avoid redundant downloads.
+</ParamField>
+
+#### Standard three-checkpoint setup
+
+For AlayaRenderer Game Editing, `from_pretrained` takes exactly three `ModelConfig` entries:
+
+```python
+from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
+import torch
+
+pipe = WanVideoPipeline.from_pretrained(
+    torch_dtype=torch.bfloat16,
+    device="cuda",
+    model_configs=[
+        # 1. Fine-tuned DiT checkpoint (downloaded from HuggingFace)
+        ModelConfig("models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors"),
+        # 2. T5 text encoder (base Wan2.1 weight)
+        ModelConfig("models/Wan-AI/Wan2.1-T2V-1.3B/models_t5_umt5-xxl-enc-bf16.pth"),
+        # 3. VAE (base Wan2.1 weight)
+        ModelConfig("models/Wan-AI/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth"),
+    ],
+)
+```
+
+---
+
+### Pipeline units
+
+The pipeline runs a sequential list of `PipelineUnit` objects stored in `pipe.units`. Each unit reads and writes named fields from a shared input dictionary. The default unit order is:
+
+| Unit | Role |
+|---|---|
+| `WanVideoUnit_ShapeChecker` | Validates and snaps height/width/frames to model-compatible values |
+| `WanVideoUnit_NoiseInitializer` | Generates initial latent noise from seed |
+| `WanVideoUnit_PromptEmbedder` | Encodes positive and negative text prompts via T5 |
+| `WanVideoUnit_InputVideoEmbedder` | Encodes input video for video-to-video tasks |
+| `WanVideoUnit_ImageEmbedderVAE` | VAE-encodes a conditioning image |
+| `WanVideoUnit_ImageEmbedderCLIP` | CLIP-encodes a conditioning image |
+| `WanVideoUnit_ImageEmbedderFused` | Fuses VAE and CLIP image embeddings |
+| `WanVideoUnit_GBufferEncoder` | *(injected)* VAE-encodes G-buffer modalities and prepends to `y` |
+| `WanVideoUnit_FunControl` | Handles ControlNet-style control signals |
+| `WanVideoUnit_VACE` | Handles VACE video context conditioning |
+| `WanVideoUnit_TeaCache` | Applies TeaCache inference acceleration |
+| `WanVideoUnit_CfgMerger` | Merges positive/negative embeddings for batch CFG |
+
+<Note>
+  `WanVideoUnit_GBufferEncoder` is not in the default list. Call `inject_gbuffer_unit(pipe)` after `from_pretrained` to insert it. See the [G-Buffer Utilities reference](/reference/gbuffer-utils).
+</Note>
+
+---
+
+### Scheduler
+
+```python
+pipe.scheduler.set_timesteps(num_steps, denoising_strength, shift)
+```
+
+`pipe.scheduler` is a `FlowMatchScheduler` configured for the Wan architecture.
+
+<ParamField path="num_steps" type="int">
+  Number of denoising steps. Default: `50`.
+</ParamField>
+
+<ParamField path="denoising_strength" type="float">
+  How much of the signal to denoise. `1.0` = full text-to-video generation. Values below `1.0` are used for video-to-video editing.
+</ParamField>
+
+<ParamField path="shift" type="float">
+  Timestep shift parameter for the flow-matching schedule. Default: `5.0`.
+</ParamField>
+
+After `set_timesteps`, iterate with:
+
+```python
+for progress_id, timestep in enumerate(pipe.scheduler.timesteps):
+    timestep = timestep.unsqueeze(0).to(dtype=pipe.torch_dtype, device="cuda")
+    noise_pred = pipe.model_fn(**models, **inputs_shared, **inputs_posi, timestep=timestep)
+    inputs_shared["latents"] = pipe.scheduler.step(
+        noise_pred, pipe.scheduler.timesteps[progress_id], inputs_shared["latents"]
+    )
+```
+
+---
+
+### `load_models_to_device`
+
+```python
+pipe.load_models_to_device(model_names)
+```
+
+Moves a list of named models to the pipeline device, offloading others to CPU when VRAM management is enabled. Use this before any operation that requires a specific model.
+
+<ParamField path="model_names" type="list[str] | tuple[str, ...]">
+  Names of models to load. For example: `["vae"]`, `["dit", "vace"]`, or `pipe.in_iteration_models`.
+</ParamField>
+
+```python
+# Load DiT and VACE for the denoising loop
+pipe.load_models_to_device(pipe.in_iteration_models)  # ("dit", "motion_controller", "vace", ...)
+
+# Load only the VAE for decoding
+pipe.load_models_to_device(["vae"])
+```
+
+---
+
+### `vae.decode`
+
+```python
+video = pipe.vae.decode(latents, device, tiled, tile_size, tile_stride)
+```
+
+Decodes latent tensors into pixel-space video frames.
+
+<ParamField path="latents" type="torch.Tensor">
+  Latent tensor of shape `[1, C, T, H, W]` from the denoising loop.
+</ParamField>
+
+<ParamField path="device" type="str">
+  Device to run decoding on (e.g. `"cuda"`).
+</ParamField>
+
+<ParamField path="tiled" type="bool">
+  Enables tiled VAE decoding to reduce peak VRAM usage. Recommended for resolutions above 480p.
+</ParamField>
+
+<ParamField path="tile_size" type="tuple[int, int]">
+  Spatial tile size as `(height_tiles, width_tiles)`. Default: `(30, 52)`.
+</ParamField>
+
+<ParamField path="tile_stride" type="tuple[int, int]">
+  Stride between tiles. Default: `(15, 26)`. Typically half of `tile_size`.
+</ParamField>
+
+---
+
+### `vae_output_to_video`
+
+```python
+video = pipe.vae_output_to_video(video)
+```
+
+Post-processes the raw float output of `vae.decode` into a list of `PIL.Image` frames suitable for saving. Clamps values, converts from `[-1, 1]` to `[0, 255]`, and casts to `uint8`.
+
+---
+
+## Complete example
+
+The following is the full `run_single` function from `inference_gbuffer_caption.py`, showing end-to-end pipeline usage with G-buffer conditioning:
+
+```python
+import torch, os, sys
+from tqdm import tqdm
+from PIL import Image
+from diffsynth.utils.data import save_video, VideoData
+from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
+from gbuffer_utils import expand_patch_embedding, inject_gbuffer_unit
+
+# ── 1. Load pipeline ──────────────────────────────────────────────────────────
+pipe = WanVideoPipeline.from_pretrained(
+    torch_dtype=torch.bfloat16,
+    device="cuda",
+    model_configs=[
+        ModelConfig("models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors"),
+        ModelConfig("models/Wan-AI/Wan2.1-T2V-1.3B/models_t5_umt5-xxl-enc-bf16.pth"),
+        ModelConfig("models/Wan-AI/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth"),
+    ],
+)
+
+# ── 2. Inject G-buffer support ────────────────────────────────────────────────
+expand_patch_embedding(pipe, num_gbuffers=5)
+inject_gbuffer_unit(pipe)
+
+# ── 3. Load G-buffer videos ───────────────────────────────────────────────────
+gbuffer_dir = "datasets/black_myth_gbuffers_clips/2025-12-28 15-53-24/clip_0052"
+gbuffer_videos = []
+for mod in ["albedo", "depth", "metallic", "normal", "roughness"]:
+    path = os.path.join(gbuffer_dir, f"{mod}.mp4")
+    gbuffer_videos.append(VideoData(path).raw_data())
+
+width, height, num_frames = 832, 480, 81
+gbuffer_videos = [
+    [frame.resize((width, height), Image.LANCZOS) for frame in v[:num_frames]]
+    for v in gbuffer_videos
+]
+
+# ── 4. Configure scheduler ────────────────────────────────────────────────────
+pipe.scheduler.set_timesteps(50, denoising_strength=1.0, shift=5.0)
+
+negative_prompt = "色调艳丽，过曝，静态，..."
+
+inputs_posi   = {"prompt": "the scene is bathed in bright golden sunlight..."}
+inputs_nega   = {"negative_prompt": negative_prompt}
+inputs_shared = {
+    "input_image": None, "end_image": None,
+    "input_video": None, "denoising_strength": 1.0,
+    "control_video": None, "reference_image": None,
+    "vace_video": None, "vace_video_mask": None,
+    "vace_reference_image": None, "vace_scale": 1.0,
+    "seed": 0, "rand_device": "cpu",
+    "height": height, "width": width, "num_frames": num_frames,
+    "cfg_scale": 5.0, "cfg_merge": False,
+    "sigma_shift": 5.0, "motion_bucket_id": None,
+    "longcat_video": None,
+    "tiled": True, "tile_size": (30, 52), "tile_stride": (15, 26),
+    "sliding_window_size": None, "sliding_window_stride": None,
+    "input_audio": None, "audio_sample_rate": 16000,
+    "s2v_pose_video": None, "audio_embeds": None,
+    "s2v_pose_latents": None, "motion_video": None,
+    "animate_pose_video": None, "animate_face_video": None,
+    "animate_inpaint_video": None, "animate_mask_video": None,
+    "vap_video": None,
+    "gbuffer_videos": gbuffer_videos,
+}
+
+# ── 5. Run pre-processing units ───────────────────────────────────────────────
+for unit in pipe.units:
+    inputs_shared, inputs_posi, inputs_nega = pipe.unit_runner(
+        unit, pipe, inputs_shared, inputs_posi, inputs_nega
+    )
+
+# ── 6. Denoising loop ─────────────────────────────────────────────────────────
+pipe.load_models_to_device(pipe.in_iteration_models)
+models = {name: getattr(pipe, name) for name in pipe.in_iteration_models}
+with torch.no_grad():
+    for progress_id, timestep in enumerate(tqdm(pipe.scheduler.timesteps)):
+        timestep = timestep.unsqueeze(0).to(dtype=pipe.torch_dtype, device="cuda")
+        noise_pred_posi = pipe.model_fn(**models, **inputs_shared, **inputs_posi, timestep=timestep)
+        noise_pred_nega = pipe.model_fn(**models, **inputs_shared, **inputs_nega, timestep=timestep)
+        noise_pred = noise_pred_nega + 5.0 * (noise_pred_posi - noise_pred_nega)
+        inputs_shared["latents"] = pipe.scheduler.step(
+            noise_pred, pipe.scheduler.timesteps[progress_id], inputs_shared["latents"]
+        )
+
+# ── 7. Decode ─────────────────────────────────────────────────────────────────
+pipe.load_models_to_device(["vae"])
+with torch.no_grad():
+    video = pipe.vae.decode(
+        inputs_shared["latents"], device="cuda",
+        tiled=True, tile_size=(30, 52), tile_stride=(15, 26)
+    )
+video = pipe.vae_output_to_video(video)
+
+save_video(video, "output.mp4", fps=15, quality=5)
+```

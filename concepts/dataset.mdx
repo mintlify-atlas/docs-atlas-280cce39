@@ -1,0 +1,101 @@
+---
+title: "Training dataset"
+description: "The large-scale G-buffer dataset used to train AlayaRenderer"
+---
+
+AlayaRenderer is trained on a purpose-built dataset of synchronized RGB and G-buffer video captured from two AAA game titles. The dataset provides the scale and diversity needed to fine-tune video diffusion models for high-quality material decomposition and re-synthesis.
+
+<Note>
+  The dataset has not yet been publicly released. Release is tracked in the project's TODO list. Watch the [GitHub repository](https://github.com/ShandaAI/AlayaRenderer) for updates.
+</Note>
+
+## Statistics
+
+| Property | Value |
+|---|---|
+| Total frames | 4M+ |
+| Resolution | 720p |
+| Frame rate | 30 FPS |
+| Channels | 6 (RGB + 5 G-buffers) |
+| Total duration | ~40 hours of gameplay |
+| Source games | Cyberpunk 2077, Black Myth: Wukong |
+| Average clip length | ~8 minutes |
+| Longest clip | 53 minutes continuous |
+
+## Source games
+
+The dataset is recorded from two AAA titles chosen for their visual diversity and graphical fidelity:
+
+<CardGroup cols={2}>
+  <Card title="Cyberpunk 2077" icon="city">
+    Urban environments with neon-lit streets, indoor spaces, and varied weather conditions including rain, fog, and night. Provides dense, high-contrast scenes with complex reflective materials.
+  </Card>
+  <Card title="Black Myth: Wukong" icon="tree">
+    Outdoor and semi-outdoor environments ranging from dense forests to ancient temples, under conditions including sun, cloud cover, and atmospheric haze. Provides organic materials and complex foliage.
+  </Card>
+</CardGroup>
+
+## Channels
+
+Each clip contains six synchronized video streams:
+
+| Channel | Type | Description |
+|---|---|---|
+| `rgb` | Input | Standard RGB render — the "ground truth" appearance |
+| `albedo` | G-buffer | Diffuse base color without lighting |
+| `normal` | G-buffer | Surface orientation encoded as RGB |
+| `depth` | G-buffer | Camera-space surface distance |
+| `roughness` | G-buffer | Surface microsurface roughness |
+| `metallic` | G-buffer | Metallic/dielectric classification |
+
+All channels are frame-aligned: each frame index corresponds to the same point in time across all six streams.
+
+## Content diversity
+
+**Scene types** — urban streets, building interiors, open outdoor environments, and transitional spaces like courtyards and corridors.
+
+**Weather conditions** — sunny, rainy, foggy, night, and sunset. Multiple lighting conditions are captured across the same spatial areas where possible.
+
+**Motion patterns** — the recordings reflect natural gameplay motion, including walking, running, combat, and cinematic traversal. This produces realistic camera trajectories and motion blur patterns rather than canned flythrough sequences.
+
+## Long-duration sequences
+
+A defining characteristic of this dataset is the length of individual clips. With an average duration of approximately 8 minutes and a maximum of 53 minutes continuous recording, the sequences are substantially longer than those found in most video generation datasets.
+
+Long clips preserve:
+- **Temporal consistency** across large scene changes (entering buildings, weather transitions)
+- **Motion dynamics** over extended gameplay sequences
+- **Scene continuity** that helps the model learn stable material predictions over time
+
+## Motion blur variant
+
+The dataset includes a motion blur variant generated offline via sub-frame interpolation and linear-domain temporal averaging. This provides additional training signal for handling motion blur, which is common in gameplay footage and affects how material properties appear in fast-moving regions.
+
+## VLM-based evaluation protocol
+
+AlayaRenderer introduces a reference-free evaluation protocol using vision-language models (VLMs) to assess the quality of material predictions. Because ground-truth G-buffers for real-world scenes do not exist, standard pixel-level metrics cannot be applied directly.
+
+The VLM-based protocol evaluates whether the predicted G-buffer channels are physically plausible and semantically consistent — for example, whether the albedo channel correctly strips lighting from surfaces, or whether the normal map is consistent with the visible geometry. This allows quantitative comparison without reference frames.
+
+## Metadata and captions
+
+Each clip in the dataset has an associated text caption stored in `metadata_with_captions.csv`. The inference script reads this file to look up the content description for a given clip:
+
+```python inference_gbuffer_caption.py
+def load_caption_from_csv(csv_path, clip_dir):
+    """Look up the prompt for a given clip_dir from metadata_with_captions.csv."""
+    with open(csv_path, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            if clip_dir in row["video"]:
+                return row["prompt"]
+```
+
+The CSV has two key columns:
+
+| Column | Contents |
+|---|---|
+| `video` | Relative path to the clip's RGB video, e.g. `2025-12-28 15-53-24/clip_0052/clip_0052_rgb.mp4` |
+| `prompt` | A VLM-generated caption describing the clip's content and scene — used as the base for styled prompt construction |
+
+Captions follow a consistent two-part structure: a content description of characters, actions, and environment, followed by a lighting and atmosphere clause. This structure is what allows `build_style_prompt` to swap in a new style while preserving the scene description. See [Game editing](/concepts/game-editing) for details on how captions and styles interact.

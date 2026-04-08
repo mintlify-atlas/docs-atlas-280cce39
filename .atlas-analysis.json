@@ -1,0 +1,70 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "AlayaRenderer",
+  "projectDescription": "A generative world renderer that uses fine-tuned video diffusion models to perform inverse rendering (RGB to G-buffers) and game-style editing (G-buffers + text to stylized RGB video).",
+  "theme": "luma",
+  "primaryColor": "#7C3AED",
+  "lightColor": "#A78BFA",
+  "darkColor": "#4C1D95",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/overview",
+              "concepts/inverse-rendering",
+              "concepts/game-editing",
+              "concepts/dataset"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/environment-setup",
+              "guides/model-weights",
+              "guides/inverse-renderer",
+              "guides/game-editing",
+              "guides/custom-styles"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/pipeline-api",
+              "reference/gbuffer-utils",
+              "reference/inference-parameters",
+              "reference/styles"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Inverse Renderer: decomposes RGB videos into G-buffer maps (albedo, normal, depth, roughness, metallic) using a fine-tuned Cosmos-Transfer1 7B model",
+    "Game Editing: synthesizes photorealistic, stylized RGB video from G-buffer inputs with controllable lighting via text prompts, using fine-tuned Wan2.1 1.3B",
+    "Large-scale dataset with 4M+ frames at 720p/30 FPS from two AAA games (Cyberpunk 2077 & Black Myth: Wukong)",
+    "8 built-in lighting/style presets (sunny, snowy, cyberpunk neon, underwater, etc.) with custom prompt support",
+    "Multi-GPU parallel inference across multiple styles simultaneously",
+    "VLM-based evaluation protocol for reference-free assessment of material predictions"
+  ],
+  "publicApiSurface": [
+    "WanVideoPipeline.from_pretrained(torch_dtype, device, model_configs) — load the game editing pipeline",
+    "WanVideoPipeline.__call__(prompt, gbuffer_videos, height, width, num_frames, cfg_scale, seed, ...) — run inference",
+    "expand_patch_embedding(pipe, num_gbuffers) — extend DiT patch embedding for G-buffer channels",
+    "inject_gbuffer_unit(pipe) — insert WanVideoUnit_GBufferEncoder into the pipeline",
+    "WanVideoUnit_GBufferEncoder.process(pipe, gbuffer_videos, y, tiled, tile_size, tile_stride) — encode G-buffers via VAE",
+    "inference_gbuffer_caption.py CLI — batch multi-style inference with --checkpoint, --gbuffer_dir, --style, --num_frames, --height, --width, --cfg_scale, --seed",
+    "styles.json — declarative style definitions mapping style names to lighting/atmosphere prompt strings"
+  ]
+}

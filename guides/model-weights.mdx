@@ -1,0 +1,98 @@
+---
+title: "Downloading Model Weights"
+description: "Download and place the fine-tuned checkpoints for both models"
+---
+
+AlayaRenderer provides two fine-tuned checkpoints, one for each pipeline component. Both are hosted on Hugging Face.
+
+## Checkpoints overview
+
+| Model | Base Model | Hugging Face |
+|---|---|---|
+| Inverse Renderer | Cosmos-Transfer1-DiffusionRenderer 7B | [Brian9999/world\_inverse\_renderer](https://huggingface.co/Brian9999/world_inverse_renderer/tree/main) |
+| Game Editing | Wan2.1 1.3B | [Brian9999/stylerenderer](https://huggingface.co/Brian9999/stylerenderer/tree/main) |
+
+<CardGroup cols={2}>
+  <Card
+    title="Inverse Renderer checkpoint"
+    icon="download"
+    href="https://huggingface.co/Brian9999/world_inverse_renderer/tree/main"
+  >
+    Fine-tuned from Cosmos-Transfer1-DiffusionRenderer 7B. Decomposes RGB video into G-buffer channels.
+  </Card>
+  <Card
+    title="Game Editing checkpoint"
+    icon="download"
+    href="https://huggingface.co/Brian9999/stylerenderer/tree/main"
+  >
+    Fine-tuned from Wan2.1 1.3B. Synthesizes stylized RGB video from G-buffers and a text prompt.
+  </Card>
+</CardGroup>
+
+<Steps>
+  <Step title="Download the Inverse Renderer checkpoint">
+    Download the fine-tuned weights from [Brian9999/world\_inverse\_renderer](https://huggingface.co/Brian9999/world_inverse_renderer/tree/main) and place them at:
+
+    ```
+    inverse_renderer/checkpoints/Diffusion_Renderer_Inverse_Cosmos_7B/
+    ```
+
+    This replaces (or supplements) the base Cosmos-Transfer1-DiffusionRenderer checkpoint with the AlayaRenderer fine-tune.
+
+    ```bash
+    # Using huggingface_hub CLI
+    huggingface-cli download Brian9999/world_inverse_renderer \
+      --local-dir inverse_renderer/checkpoints/Diffusion_Renderer_Inverse_Cosmos_7B
+    ```
+  </Step>
+
+  <Step title="Download the Game Editing checkpoint">
+    Download the fine-tuned weights from [Brian9999/stylerenderer](https://huggingface.co/Brian9999/stylerenderer/tree/main) and place them at:
+
+    ```
+    game_editing/models/train/Wan2.1-T2V-1.3B_gbuffer/
+    ```
+
+    The inference script expects the checkpoint at:
+
+    ```
+    game_editing/models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors
+    ```
+
+    Pass this path via the `--checkpoint` argument when running inference:
+
+    ```bash
+    --checkpoint models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors
+    ```
+
+    ```bash
+    # Using huggingface_hub CLI
+    huggingface-cli download Brian9999/stylerenderer \
+      --local-dir game_editing/models/train/Wan2.1-T2V-1.3B_gbuffer
+    ```
+  </Step>
+
+  <Step title="Download the base Wan2.1 weights">
+    The Game Editing pipeline also requires two base Wan2.1 components that are loaded separately from the fine-tuned checkpoint. Place them at the following paths inside `game_editing/`:
+
+    | File | Path | Purpose |
+    |---|---|---|
+    | `models_t5_umt5-xxl-enc-bf16.pth` | `models/Wan-AI/Wan2.1-T2V-1.3B/models_t5_umt5-xxl-enc-bf16.pth` | T5 text encoder |
+    | `Wan2.1_VAE.pth` | `models/Wan-AI/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth` | VAE encoder/decoder |
+
+    Follow the [DiffSynth-Studio](https://github.com/ShandaAI/DiffSynth-Studio) instructions to download these base weights from the official Wan2.1 release.
+
+    After downloading, your `game_editing/models/` directory should look like:
+
+    ```
+    game_editing/models/
+    ├── Wan-AI/
+    │   └── Wan2.1-T2V-1.3B/
+    │       ├── models_t5_umt5-xxl-enc-bf16.pth
+    │       └── Wan2.1_VAE.pth
+    └── train/
+        └── Wan2.1-T2V-1.3B_gbuffer/
+            └── model.safetensors
+    ```
+  </Step>
+</Steps>

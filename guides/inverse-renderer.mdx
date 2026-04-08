@@ -1,0 +1,68 @@
+---
+title: "Running the Inverse Renderer"
+description: "Decompose an RGB video into G-buffer channels using the Inverse Renderer"
+---
+
+The Inverse Renderer takes an RGB video as input and decomposes it into five G-buffer channels: **albedo**, **normal**, **depth**, **roughness**, and **metallic**. These outputs can then be used as inputs to the Game Editing pipeline.
+
+<Note>
+  The `inverse_renderer/` directory is a Git submodule that mirrors the [Cosmos-Transfer1-DiffusionRenderer](https://github.com/nv-tlabs/cosmos-transfer1-diffusion-renderer) repository. The submodule is empty in a fresh clone — you must initialize it with `git submodule update --init --recursive` or clone with `--recurse-submodules`. Follow the Cosmos-Transfer1-DiffusionRenderer documentation for complete environment setup and inference instructions.
+</Note>
+
+<Steps>
+  <Step title="Set up the Inverse Renderer environment">
+    The Inverse Renderer uses its own conda environment separate from Game Editing. Navigate to the `inverse_renderer/` directory and follow its README for environment setup:
+
+    ```bash
+    cd inverse_renderer
+    # Follow the environment setup instructions in this directory's README
+    ```
+
+    See [Environment Setup](/guides/environment-setup) for the recommended approach to managing separate conda environments.
+  </Step>
+
+  <Step title="Place the fine-tuned checkpoint">
+    Download the AlayaRenderer fine-tuned checkpoint from [Hugging Face](https://huggingface.co/Brian9999/world_inverse_renderer/tree/main) and place it at:
+
+    ```
+    inverse_renderer/checkpoints/Diffusion_Renderer_Inverse_Cosmos_7B/
+    ```
+
+    This replaces the base Cosmos-Transfer1-DiffusionRenderer checkpoint with the AlayaRenderer fine-tune, which was trained on the AlayaRenderer dataset (Cyberpunk 2077 & Black Myth: Wukong footage).
+
+    See [Downloading Model Weights](/guides/model-weights) for full download instructions.
+  </Step>
+
+  <Step title="Run inference">
+    Follow the inference instructions in the `inverse_renderer/` directory. The script accepts an RGB video and produces five G-buffer output files.
+
+    Refer to the Cosmos-Transfer1-DiffusionRenderer documentation for the exact inference command and available arguments.
+  </Step>
+
+  <Step title="Verify the output structure">
+    A successful run produces five video files inside a clip directory. The expected output layout is:
+
+    ```
+    <clip_directory>/
+    ├── albedo.mp4
+    ├── normal.mp4
+    ├── depth.mp4
+    ├── roughness.mp4
+    └── metallic.mp4
+    ```
+
+    Each file is a video whose frames correspond 1:1 with the input RGB video frames, containing the respective G-buffer channel.
+
+    This directory is what you pass to the Game Editing pipeline via the `--gbuffer_dir` argument. The inference script looks for files named `{modality}.mp4` in this directory, in alphabetical order: `albedo`, `depth`, `metallic`, `normal`, `roughness`.
+  </Step>
+</Steps>
+
+## G-buffer channel descriptions
+
+| Channel | File | Description |
+|---|---|---|
+| Albedo | `albedo.mp4` | Base color of surfaces without lighting |
+| Normal | `normal.mp4` | Surface orientation vectors |
+| Depth | `depth.mp4` | Per-pixel distance from the camera |
+| Roughness | `roughness.mp4` | Surface micro-roughness (PBR) |
+| Metallic | `metallic.mp4` | Metallic/dielectric material classification |

@@ -1,80 +1,180 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Run your first Game Editing inference in under 10 minutes"
 ---
 
-## Get started in three steps
+This guide walks you through cloning the repository, installing dependencies, downloading the model weights, and running a single Game Editing inference to produce a stylized video from G-buffer inputs.
 
-Get your documentation site running locally and make your first customization.
+<Tip>
+  Want to try it without any setup? The **[Game Editing Demo](https://huggingface.co/spaces/Brian9999/game-editing)** runs directly in your browser on HuggingFace Spaces — no GPU required.
+</Tip>
 
-### Step 1: Set up your local environment
+<Steps>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Step title="Clone the repository">
 
-### Step 2: Deploy your changes
+Clone the repo with its submodules. The `--recurse-submodules` flag is required — DiffSynth-Studio ships as a submodule inside `game_editing/`.
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+```bash
+git clone --recurse-submodules https://github.com/ShandaAI/AlayaRenderer.git
+cd AlayaRenderer
+```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+</Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+<Step title="Create a conda environment">
 
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+AlayaRenderer contains two independent models. Create a separate conda environment for Game Editing to avoid version conflicts with the Inverse Renderer.
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  The Inverse Renderer (based on Cosmos-Transfer1-DiffusionRenderer 7B) and Game Editing (based on Wan2.1 1.3B) have incompatible dependencies. Always use separate conda environments for the two models.
 </Note>
+
+<CodeGroup>
+
+```bash conda
+conda create -n game_editing python=3.10 -y
+conda activate game_editing
+```
+
+</CodeGroup>
+
+Then install the `game_editing` package and its dependencies:
+
+```bash
+cd game_editing
+pip install -e .
+```
+
+The `pyproject.toml` installs `diffsynth` along with its core dependencies: `torch`, `torchvision`, `transformers`, `safetensors`, `accelerate`, `peft`, and others required for the Wan2.1 pipeline.
+
+</Step>
+
+<Step title="Download model weights">
+
+You need two sets of weights: the base Wan2.1 1.3B model and the AlayaRenderer fine-tuned Game Editing checkpoint.
+
+**Base Wan2.1 1.3B weights**
+
+Follow the [DiffSynth-Studio](https://github.com/ShandaAI/DiffSynth-Studio) instructions to download the base model weights. They are expected at:
+
+```
+game_editing/models/Wan-AI/Wan2.1-T2V-1.3B/
+├── models_t5_umt5-xxl-enc-bf16.pth
+└── Wan2.1_VAE.pth
+```
+
+**Fine-tuned Game Editing checkpoint**
+
+Download the AlayaRenderer checkpoint from HuggingFace and place it at the path shown below.
+
+| Model | Base model | HuggingFace link |
+|---|---|---|
+| Game Editing | Wan2.1 1.3B | [Brian9999/stylerenderer](https://huggingface.co/Brian9999/stylerenderer/tree/main) |
+
+Place the downloaded file at:
+
+```
+game_editing/models/train/Wan2.1-T2V-1.3B_gbuffer/
+└── model.safetensors
+```
+
+</Step>
+
+<Step title="Prepare your G-buffer inputs">
+
+The Game Editing model expects a directory containing five G-buffer channel videos for your scene. Each file should be named after its channel:
+
+```
+test_dataset/
+├── albedo.mp4
+├── depth.mp4
+├── metallic.mp4
+├── normal.mp4
+└── roughness.mp4
+```
+
+Pass this directory to the `--gbuffer_dir` argument. For a quick test, you can use the sample data included in the repository under `game_editing/test_dataset/`.
+
+</Step>
+
+<Step title="Run inference">
+
+Run the following command from inside the `game_editing/` directory. This example applies the `snowy_winter` style preset to your G-buffer input and produces an 81-frame video at 480×832 resolution.
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python \
+    examples/wanvideo/model_inference/inference_gbuffer_caption.py \
+    --checkpoint models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors \
+    --gpu 0 \
+    --style snowy_winter \
+    --prompt "the scene is set in a frozen, snow-covered environment under cold, pale winter light with falling snowflakes, creating a silent and ethereal winter wonderland atmosphere." \
+    --gbuffer_dir test_dataset \
+    --save_dir outputs/ \
+    --num_frames 81 --height 480 --width 832
+```
+
+**Argument reference**
+
+| Argument | Description | Default |
+|---|---|---|
+| `--checkpoint` | Path to the fine-tuned `.safetensors` checkpoint | *(required)* |
+| `--gpu` | GPU ID to use for single-GPU mode | `None` |
+| `--style` | Style preset name (see styles below) | `None` |
+| `--prompt` | Full text prompt describing the lighting and atmosphere | `None` |
+| `--gbuffer_dir` | Directory containing the five G-buffer `.mp4` files | `None` |
+| `--save_dir` | Output directory for the rendered `.mp4` | `validate_results/` |
+| `--num_frames` | Number of frames to render | `81` |
+| `--height` | Video height in pixels | `480` |
+| `--width` | Video width in pixels | `832` |
+| `--seed` | Random seed for reproducibility | `0` |
+| `--cfg_scale` | Classifier-free guidance scale | `5.0` |
+| `--num_inference_steps` | Number of diffusion denoising steps | `50` |
+
+</Step>
+
+<Step title="Check your output">
+
+When inference completes, the rendered video is saved inside `--save_dir` under a subdirectory named after the clip session and number. The filename includes the model epoch and style name:
+
+```
+outputs/
+└── <session>_<clip>/
+    ├── epoch27_snowy_winter.mp4
+    └── prompts.txt
+```
+
+For example, if you passed `--gbuffer_dir test_dataset --save_dir outputs/` with the `snowy_winter` style, the output appears at:
+
+```
+outputs/test_dataset/epoch27_snowy_winter.mp4
+```
+
+The script logs the save path to stdout:
+
+```
+[GPU 0] Saved to outputs/test_dataset/epoch27_snowy_winter.mp4
+```
+
+The `prompts.txt` file in the same directory records the original caption, all style prompts, and inference settings for reproducibility.
+
+</Step>
+
+</Steps>
+
+## Available style presets
+
+The built-in styles are defined in `game_editing/examples/wanvideo/model_inference/styles.json`. Pass any key as `--style` and supply the corresponding prompt string as `--prompt`.
+
+| Style key | Description |
+|---|---|
+| `original` | No style override — uses the original scene caption as-is |
+| `bright_sunny` | Warm golden sunlight, clear blue sky, radiant atmosphere |
+| `snowy_winter` | Frozen snow-covered environment, falling snowflakes, winter wonderland |
+| `sunset_dramatic` | Deep orange and crimson sky, god rays, long shadows, cinematic feel |
+| `cyberpunk_neon` | Vibrant pink and blue neon lights, holographic particles, futuristic |
+| `underwater` | Aquamarine light, shimmering caustics, drifting bubbles, deep-sea |
+| `autumn_warm` | Amber afternoon light, golden and crimson foliage, cozy atmosphere |
+| `moonlit_night` | Full moon, cool silver moonlight, fireflies, mystical nighttime |
+
+You can also supply any custom text as `--prompt` to describe your own lighting scenario without being limited to these presets.

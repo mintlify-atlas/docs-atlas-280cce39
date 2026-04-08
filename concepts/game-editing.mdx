@@ -1,0 +1,141 @@
+---
+title: "Game editing"
+description: "How AlayaRenderer synthesizes stylized video from G-buffers and text prompts"
+---
+
+The Game Editing model takes the five G-buffer channels produced by the Inverse Renderer and a text prompt, then synthesizes a photorealistic RGB video with the requested lighting, atmosphere, and style. It is fine-tuned from [Wan2.1 1.3B](https://github.com/Wan-Video/Wan2.1) via [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio).
+
+<Tip>
+  Try the online demo before running locally: **[Game Editing Demo](https://huggingface.co/spaces/Brian9999/game-editing)**
+</Tip>
+
+## How it works
+
+The pipeline runs three custom modifications on top of the base Wan2.1 pipeline: a G-buffer encoder unit, an expanded patch embedding, and an injected pipeline unit.
+
+### WanVideoUnit_GBufferEncoder
+
+This `PipelineUnit` VAE-encodes each G-buffer channel and concatenates the resulting latents into the conditioning tensor `y`.
+
+```python gbuffer_utils.py
+class WanVideoUnit_GBufferEncoder(PipelineUnit):
+    def process(self, pipe, gbuffer_videos, y, tiled, tile_size, tile_stride):
+        all_latents = []
+        for gbuffer_video in gbuffer_videos:
+            video_tensor = pipe.preprocess_video(gbuffer_video)
+            latent = pipe.vae.encode(video_tensor, ...)
+            all_latents.append(latent)
+        gbuffer_latents = torch.cat(all_latents, dim=1)  # [1, N*16, T, H, W]
+        if y is not None:
+            gbuffer_latents = torch.cat([y, gbuffer_latents], dim=1)
+        return {"y": gbuffer_latents}
+```
+
+Each G-buffer video is encoded by the VAE into 16 latent channels. With 5 G-buffer modalities the encoder appends **80 extra channels** to the conditioning signal `y`.
+
+### expand_patch_embedding
+
+The DiT's `patch_embedding` Conv3d normally accepts a fixed number of input channels. `expand_patch_embedding` replaces it with a wider Conv3d that accepts 5 × 16 = **80 additional channels**, one block per G-buffer latent.
+
+```python gbuffer_utils.py
+def expand_patch_embedding(pipe, num_gbuffers):
+    extra_channels = num_gbuffers * 16  # 16 VAE latent channels per modality
+    new_in_dim = old_weight.shape[1] + extra_channels
+    new_conv = nn.Conv3d(new_in_dim, old_conv.out_channels, ...)
+    with torch.no_grad():
+        new_conv.weight.zero_()
+        new_conv.weight[:, :old_weight.shape[1]] = old_weight  # preserve original weights
+```
+
+The new channels are zero-initialized so the expanded model starts behaving identically to the original — the G-buffer conditioning is learned incrementally during fine-tuning.
+
+### inject_gbuffer_unit
+
+`inject_gbuffer_unit` inserts the `WanVideoUnit_GBufferEncoder` into the pipeline's unit list immediately after `WanVideoUnit_ImageEmbedderFused`:
+
+```python gbuffer_utils.py
+def inject_gbuffer_unit(pipe):
+    unit = WanVideoUnit_GBufferEncoder()
+    for i, u in enumerate(pipe.units):
+        if type(u).__name__ == "WanVideoUnit_ImageEmbedderFused":
+            insert_idx = i + 1
+            break
+    pipe.units.insert(insert_idx, unit)
+```
+
+These three operations are applied together at startup:
+
+```python inference_gbuffer_caption.py
+expand_patch_embedding(pipe, num_gbuffers=5)
+inject_gbuffer_unit(pipe)
+```
+
+## G-buffer channel order
+
+The pipeline loads G-buffers in this fixed order:
+
+```python inference_gbuffer_caption.py
+for mod in ["albedo", "depth", "metallic", "normal", "roughness"]:
+    path = os.path.join(gbuffer_dir, f"{mod}.mp4")
+    gbuffer_videos.append(VideoData(path).raw_data())
+```
+
+Each clip directory must contain video files named `albedo.mp4`, `depth.mp4`, `metallic.mp4`, `normal.mp4`, and `roughness.mp4` (or the legacy `{clip_name}_{mod}.mp4` format).
+
+## Built-in styles
+
+Eight style presets are defined in `styles.json`. Each style is a lighting and atmosphere description that replaces the scene-specific lighting clause in the original caption.
+
+| Style name | Description |
+|---|---|
+| `original` | Uses the original caption from `metadata_with_captions.csv` unmodified |
+| `bright_sunny` | Bright, warm golden sunlight under a clear blue sky — serene and radiant |
+| `snowy_winter` | Frozen, snow-covered environment with cold pale light and falling snowflakes |
+| `sunset_dramatic` | Dramatic sunset with deep orange and crimson sky, long shadows, and volumetric god rays |
+| `cyberpunk_neon` | Vibrant pink and blue neon lights with glowing holographic particles and electric haze |
+| `underwater` | Soft filtered aquamarine light with shimmering caustics and drifting bubbles |
+| `autumn_warm` | Vibrant autumn foliage under warm amber afternoon light — cozy and nostalgic |
+| `moonlit_night` | Cool silver moonlight with fireflies and visible stars — mystical and enchanting |
+
+## How custom prompts work
+
+Captions follow a two-part pattern: a **content clause** describing characters, actions, and environment, followed by a **lighting clause** beginning with `the scene is …` or `creating a … atmosphere`.
+
+The `build_style_prompt` function keeps the content clause intact and replaces the lighting clause with the style hint:
+
+```python inference_gbuffer_caption.py
+# Caption: "<content>; the scene is <lighting>, creating a <mood> atmosphere."
+# After applying a style hint:
+# → "<content>; the scene is bathed in dramatic sunset light … creating an epic atmosphere."
+```
+
+This lets you supply any arbitrary lighting description as a custom prompt while preserving the scene's content description from the original caption CSV.
+
+You can pass a fully custom prompt directly with `--prompt` to bypass caption lookup entirely:
+
+```bash
+python inference_gbuffer_caption.py \
+    --gpu 0 \
+    --style my_style \
+    --prompt "a warrior stands in a ruined city; the scene is lit by flickering bioluminescent fungi, creating an eerie subterranean atmosphere." \
+    --gbuffer_dir test_dataset \
+    --save_dir outputs/
+```
+
+## Running inference
+
+```bash
+cd game_editing
+
+CUDA_VISIBLE_DEVICES=0 python \
+    examples/wanvideo/model_inference/inference_gbuffer_caption.py \
+    --checkpoint models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors \
+    --gpu 0 \
+    --style snowy_winter \
+    --prompt "the scene is set in a frozen, snow-covered environment under cold, pale winter light with falling snowflakes, creating a silent and ethereal winter wonderland atmosphere." \
+    --gbuffer_dir test_dataset \
+    --save_dir outputs/ \
+    --num_frames 81 --height 480 --width 832
+```
+
+See [Game editing guide](/guides/game-editing) for the full multi-GPU parallel workflow and [Custom styles](/guides/custom-styles) for adding your own style presets.

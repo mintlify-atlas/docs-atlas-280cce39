@@ -1,0 +1,63 @@
+---
+title: "AlayaRenderer"
+description: "A generative world renderer for high-quality inverse and forward rendering of videos using fine-tuned video diffusion models."
+---
+
+AlayaRenderer is a research framework for decomposing and re-synthesizing video content at the rendering level. It extracts physical material properties from gameplay video and reconstructs them with fully controllable lighting and atmospheric style — powered by fine-tuned video diffusion models.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Run your first inference in minutes with the Game Editing demo
+  </Card>
+  <Card title="Concepts" icon="lightbulb" href="/concepts/overview">
+    Understand the two-stage pipeline: inverse rendering and game editing
+  </Card>
+  <Card title="Setup Guide" icon="wrench" href="/guides/environment-setup">
+    Install dependencies and configure your environment
+  </Card>
+  <Card title="API Reference" icon="code" href="/reference/pipeline-api">
+    Explore the WanVideoPipeline and G-buffer utilities
+  </Card>
+</CardGroup>
+
+## What AlayaRenderer does
+
+AlayaRenderer consists of two complementary models:
+
+**Inverse Renderer** — Takes an RGB video and decomposes it into five G-buffer channels: albedo, normal, depth, roughness, and metallic. Fine-tuned from Cosmos-Transfer1-DiffusionRenderer 7B, it extracts the physical material properties underlying a scene.
+
+**Game Editing** — Takes those G-buffer channels plus a text prompt and synthesizes a photorealistic RGB video with completely new lighting, weather, and atmosphere. Fine-tuned from Wan2.1 1.3B, it enables style transfer like transforming a sunny day scene into a cyberpunk neon night or a snow-covered winter landscape.
+
+<CardGroup cols={2}>
+  <Card title="Inverse Renderer" icon="film" href="/concepts/inverse-rendering">
+    RGB video → G-buffer maps (albedo, normal, depth, roughness, metallic)
+  </Card>
+  <Card title="Game Editing" icon="wand-magic-sparkles" href="/concepts/game-editing">
+    G-buffers + text prompt → stylized RGB video
+  </Card>
+</CardGroup>
+
+## Key capabilities
+
+- **4M+ training frames** at 720p/30 FPS from Cyberpunk 2077 and Black Myth: Wukong
+- **8 built-in style presets** including bright sunny, snowy winter, cyberpunk neon, sunset dramatic, underwater, autumn warm, and moonlit night
+- **Multi-GPU parallel inference** — run multiple styles simultaneously across GPUs
+- **VLM-based evaluation** — reference-free quality assessment using vision-language models
+- **Tiled inference** — process high-resolution video without memory overflow
+
+## Getting started
+
+<Steps>
+  <Step title="Set up your environment">
+    Clone the repository and create conda environments for each model component. See the [environment setup guide](/guides/environment-setup).
+  </Step>
+  <Step title="Download model weights">
+    Download the fine-tuned checkpoints from HuggingFace. See [model weights](/guides/model-weights) for links and placement instructions.
+  </Step>
+  <Step title="Run the Inverse Renderer">
+    Decompose an RGB video into G-buffer maps. Follow the [inverse renderer guide](/guides/inverse-renderer).
+  </Step>
+  <Step title="Run Game Editing">
+    Apply a style preset or custom prompt to synthesize a new video. Follow the [game editing guide](/guides/game-editing).
+  </Step>
+</Steps>

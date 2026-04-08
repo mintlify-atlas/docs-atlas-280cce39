@@ -1,0 +1,155 @@
+---
+title: "Inference Parameters"
+description: "Complete reference for all CLI arguments and inference configuration options"
+---
+
+`inference_gbuffer_caption.py` is the main entry point for running styled G-buffer inference across one or more GPUs. Below is a complete reference for every CLI argument.
+
+## Example command
+
+```bash
+# Run all styles on 8 GPUs using a specific clip
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052" \
+  --model_dir Wan2.1-T2V-1.3B_gbuffer_blackmyth_caption2 \
+  --model_epoch 27 \
+  --num_frames 81 \
+  --height 480 \
+  --width 832 \
+  --cfg_scale 5.0 \
+  --num_inference_steps 50 \
+  --seed 0 \
+  --num_gpus 8
+
+# Run specific styles only
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052" \
+  --styles original bright_sunny snowy_winter
+
+# Use a direct G-buffer directory path
+python inference_gbuffer_caption.py \
+  --gbuffer_dir /data/clips/clip_0052
+
+# Use a custom checkpoint path
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052" \
+  --checkpoint /checkpoints/my_finetune.safetensors
+```
+
+<Note>
+  Multi-GPU mode launches one subprocess per style. Each subprocess is assigned a GPU via `CUDA_VISIBLE_DEVICES`. The single-GPU subprocess mode is invoked internally — you should not need to use `--gpu`, `--style`, and `--prompt` directly.
+</Note>
+
+---
+
+## Single-GPU subprocess args
+
+These arguments are used internally when the script launches itself as a subprocess for each style. You do not need to pass them manually in normal usage.
+
+<ParamField path="--gpu" type="int" default="None">
+  GPU index for single-GPU subprocess mode. Combined with `--style` and `--prompt`, this triggers `run_single()` directly.
+</ParamField>
+
+<ParamField path="--style" type="str" default="None">
+  Style key name for single-GPU mode, e.g. `original` or `bright_sunny`.
+</ParamField>
+
+<ParamField path="--prompt" type="str" default="None">
+  Full prompt string passed by the parent process to the subprocess. In multi-GPU mode this is built automatically from the style definition and original caption.
+</ParamField>
+
+---
+
+## Input / Output
+
+<ParamField path="--gbuffer_dir" type="str" default="None">
+  Absolute path to a G-buffer clip directory. When set, this overrides `--data_base` and `--clip_dir`. The directory must contain the G-buffer modality videos (`albedo.mp4`, `depth.mp4`, `metallic.mp4`, `normal.mp4`, `roughness.mp4`).
+</ParamField>
+
+<ParamField path="--data_base" type="str" default="<BASE>/datasets/black_myth_gbuffers_clips">
+  Root path of the G-buffer dataset. Ignored when `--gbuffer_dir` is set.
+</ParamField>
+
+<ParamField path="--clip_dir" type="str" default="2025-12-27 16-34-41/clip_0000">
+  Relative path of the clip directory under `--data_base`. Ignored when `--gbuffer_dir` is set. Format: `"<session>/<clip_name>"`.
+</ParamField>
+
+<ParamField path="--save_dir" type="str" default="<BASE>/examples/wanvideo/model_inference/validate_results">
+  Output directory for rendered videos. A subdirectory named `<session>_<clip>` is created automatically inside `save_dir`.
+</ParamField>
+
+<ParamField path="--checkpoint" type="str" default="None">
+  Direct path to a fine-tuned `.safetensors` checkpoint file. When set, `--model_dir` and `--model_epoch` are ignored.
+</ParamField>
+
+<ParamField path="--model_dir" type="str" default="Wan2.1-T2V-1.3B_gbuffer_blackmyth_caption2">
+  Name of the training run directory under `<BASE>/models/train/`. Used to construct the checkpoint path as `models/train/<model_dir>/epoch-<model_epoch>.safetensors`. Ignored when `--checkpoint` is set.
+</ParamField>
+
+<ParamField path="--model_epoch" type="int" default="27">
+  Epoch number to load. Ignored when `--checkpoint` is set.
+</ParamField>
+
+<ParamField path="--base" type="str" default="<DiffSynth-Studio root>">
+  Path to the DiffSynth-Studio root directory. Defaults to three levels above the script's location.
+</ParamField>
+
+---
+
+## Video settings
+
+<ParamField path="--num_frames" type="int" default="81">
+  Number of video frames to generate. Must satisfy `(num_frames - 1) % 4 == 0` for the VAE's temporal stride. Common values: `81` (≈5.4 s at 15 fps), `49`, `17`.
+</ParamField>
+
+<ParamField path="--height" type="int" default="480">
+  Output video height in pixels. Must be divisible by 16.
+</ParamField>
+
+<ParamField path="--width" type="int" default="832">
+  Output video width in pixels. Must be divisible by 16.
+</ParamField>
+
+---
+
+## Inference settings
+
+<ParamField path="--cfg_scale" type="float" default="5.0">
+  Classifier-free guidance scale. Higher values increase prompt adherence at the cost of diversity. Set to `1.0` to disable CFG.
+</ParamField>
+
+<ParamField path="--num_inference_steps" type="int" default="50">
+  Number of denoising steps. More steps improve quality but increase inference time linearly.
+</ParamField>
+
+<ParamField path="--seed" type="int" default="0">
+  Random seed for noise generation. Use the same seed across styles to keep composition consistent while changing only lighting.
+</ParamField>
+
+---
+
+## Multi-GPU
+
+<ParamField path="--num_gpus" type="int" default="8">
+  Number of GPUs available for parallel style rendering. Each style is assigned to `gpu_id % num_gpus`. If you have fewer GPUs than styles, multiple styles share GPUs sequentially.
+</ParamField>
+
+---
+
+## Style selection
+
+<ParamField path="--styles" type="str[]" default="None">
+  Whitespace-separated list of style keys to render. Defaults to all styles defined in the JSON file. Example: `--styles original bright_sunny snowy_winter`.
+</ParamField>
+
+<ParamField path="--styles_json" type="str" default="<script_dir>/styles.json">
+  Path to a JSON file mapping style keys to prompt hints. Defaults to the bundled `styles.json`. Pass a custom path to use your own style definitions. See [Style Reference](/reference/styles).
+</ParamField>
+
+---
+
+## Caption
+
+<ParamField path="--caption_csv" type="str" default="<data_base>/metadata_with_captions.csv">
+  Path to the caption CSV file. Must contain a `video` column (relative path including the clip directory) and a `prompt` column. The script looks up the clip's original caption by matching `clip_dir` against the `video` column.
+</ParamField>

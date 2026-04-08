@@ -1,0 +1,73 @@
+---
+title: "Architecture overview"
+description: "How AlayaRenderer's two-stage pipeline works end-to-end"
+---
+
+AlayaRenderer decomposes video into physical material properties and re-synthesizes it with controllable lighting and style. The pipeline has two stages: an **Inverse Renderer** that extracts G-buffers from RGB video, and a **Game Editing** model that synthesizes stylized video from those G-buffers and a text prompt.
+
+## The two-stage pipeline
+
+<CardGroup cols={2}>
+  <Card title="Inverse Renderer" icon="film" href="/concepts/inverse-rendering">
+    **RGB → G-buffers**
+
+    Fine-tuned from Cosmos-Transfer1-DiffusionRenderer 7B. Takes an RGB video and decomposes it into five synchronized G-buffer channels: albedo, normal, depth, roughness, and metallic.
+  </Card>
+  <Card title="Game Editing" icon="wand-magic-sparkles" href="/concepts/game-editing">
+    **G-buffers + text → stylized RGB**
+
+    Fine-tuned from Wan2.1 1.3B. Accepts the five G-buffer channels and a text prompt, then synthesizes a photorealistic RGB video with the requested lighting and atmosphere.
+  </Card>
+</CardGroup>
+
+## G-buffers as the intermediate representation
+
+G-buffers (Geometry Buffers) are the connective tissue between the two stages. Each G-buffer is a video channel that encodes a different physical property of the scene's surfaces — properties that a traditional 3D renderer would compute from geometry and material descriptions.
+
+By producing G-buffers rather than a single transformed video, the Inverse Renderer creates an intermediate representation that is:
+
+- **Physically grounded** — each channel maps to a real material property (reflectance, surface orientation, distance, roughness, metal fraction)
+- **Disentangled** — lighting and atmosphere are removed; only intrinsic surface properties remain
+- **Reusable** — the same G-buffer set can be re-lit with different prompts without re-running the Inverse Renderer
+
+The Game Editing model reads all five channels simultaneously, which gives it precise geometry and material information to guide realistic re-synthesis. This is what allows a scene's structure and object identities to be preserved while its lighting and atmosphere change completely.
+
+## End-to-end data flow
+
+<Steps>
+  <Step title="Input: RGB video">
+    A standard RGB video clip, typically exported from a game or captured from a real scene.
+  </Step>
+  <Step title="Inverse Renderer produces G-buffers">
+    The Inverse Renderer runs video diffusion inference to output five synchronized video channels — one per G-buffer property. All channels share the same temporal structure as the input.
+  </Step>
+  <Step title="Game Editing encodes G-buffers">
+    The `WanVideoUnit_GBufferEncoder` VAE-encodes each G-buffer channel and concatenates the resulting latents into the model's conditioning signal.
+  </Step>
+  <Step title="Game Editing synthesizes output">
+    The DiT (Diffusion Transformer) denoises from random noise, guided by the G-buffer latents and the text prompt, to produce a stylized RGB video.
+  </Step>
+</Steps>
+
+## Base models
+
+| Component | Base model | Parameters |
+|---|---|---|
+| Inverse Renderer | Cosmos-Transfer1-DiffusionRenderer | 7B |
+| Game Editing | Wan2.1 T2V | 1.3B |
+
+The Inverse Renderer is fine-tuned following the [DiffusionRenderer](https://research.nvidia.com/labs/toronto-ai/DiffusionRenderer/) approach from NVIDIA Toronto AI Lab. The Game Editing model is fine-tuned via [DiffSynth-Studio](https://github.com/modelscope/DiffSynth-Studio).
+
+## Dive deeper
+
+<CardGroup cols={2}>
+  <Card title="Inverse rendering" icon="layers" href="/concepts/inverse-rendering">
+    G-buffer channels, the base model, and what the output looks like
+  </Card>
+  <Card title="Game editing" icon="sliders" href="/concepts/game-editing">
+    The GBuffer encoder, patch embedding expansion, and built-in styles
+  </Card>
+  <Card title="Training dataset" icon="database" href="/concepts/dataset">
+    4M+ frames from Cyberpunk 2077 and Black Myth: Wukong
+  </Card>
+</CardGroup>

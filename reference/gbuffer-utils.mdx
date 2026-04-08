@@ -1,0 +1,197 @@
+---
+title: "G-Buffer Utilities"
+description: "API reference for the G-buffer encoder and patch embedding utilities"
+---
+
+`gbuffer_utils.py` provides the two setup functions and the pipeline unit that add G-buffer conditioning to `WanVideoPipeline`. Import them from the model inference directory:
+
+```python
+from gbuffer_utils import expand_patch_embedding, inject_gbuffer_unit
+```
+
+The standard initialization pattern — called once after `from_pretrained` — is:
+
+```python
+expand_patch_embedding(pipe, num_gbuffers=5)
+inject_gbuffer_unit(pipe)
+```
+
+Both functions are **idempotent**: calling them multiple times on the same pipeline is safe and prints a skip message on subsequent calls.
+
+---
+
+## `expand_patch_embedding`
+
+```python
+expand_patch_embedding(pipe, num_gbuffers)
+```
+
+Extends the DiT's `patch_embedding` Conv3d layer to accept additional input channels for G-buffer latents. The new channels are zero-initialized so the model's behavior is identical to the original before fine-tuning begins.
+
+Each G-buffer modality encodes to 16 VAE latent channels, so the patch embedding gains `num_gbuffers * 16` extra input channels.
+
+<ParamField path="pipe" type="WanVideoPipeline" required>
+  The pipeline instance whose DiT patch embedding will be expanded.
+</ParamField>
+
+<ParamField path="num_gbuffers" type="int" required>
+  Number of G-buffer modalities to support. For AlayaRenderer's five-channel setup (albedo, depth, metallic, normal, roughness) use `5`.
+</ParamField>
+
+**Behavior:**
+
+- If `num_gbuffers <= 0`, returns immediately with no changes.
+- If `patch_embedding` already has more input channels than the extra channels being added, the expansion is skipped. This handles loading from a checkpoint that was already trained with G-buffer inputs.
+- Otherwise, creates a new `nn.Conv3d` with `old_in_channels + num_gbuffers * 16` input channels, copies the original weights into the first slice, zero-initializes the rest, and replaces `dit.patch_embedding` in-place.
+
+```python
+# Expand for 5 G-buffer modalities:
+# albedo, depth, metallic, normal, roughness
+expand_patch_embedding(pipe, num_gbuffers=5)
+# → Expanded patch_embedding: N -> N+80 input channels (+80 for 5 G-buffers)
+```
+
+---
+
+## `inject_gbuffer_unit`
+
+```python
+inject_gbuffer_unit(pipe)
+```
+
+Inserts a `WanVideoUnit_GBufferEncoder` instance into `pipe.units` immediately after `WanVideoUnit_ImageEmbedderFused`. This ensures G-buffer latents are concatenated to `y` before the denoising loop begins.
+
+<ParamField path="pipe" type="WanVideoPipeline" required>
+  The pipeline whose unit list will be modified.
+</ParamField>
+
+**Behavior:**
+
+- Scans `pipe.units` for any unit already named `WanVideoUnit_GBufferEncoder`. If found, prints a skip message and returns.
+- Finds the index of `WanVideoUnit_ImageEmbedderFused` and inserts the new unit at `index + 1`.
+- If `WanVideoUnit_ImageEmbedderFused` is not found (fallback), inserts at position `-3`.
+
+```python
+inject_gbuffer_unit(pipe)
+# → Injected WanVideoUnit_GBufferEncoder at position 7
+```
+
+---
+
+## Class: `WanVideoUnit_GBufferEncoder`
+
+`WanVideoUnit_GBufferEncoder` is a `PipelineUnit` that VAE-encodes each G-buffer modality and concatenates the resulting latents to the existing `y` tensor (the combined latent conditioning signal).
+
+### Interface
+
+| Property | Value |
+|---|---|
+| `input_params` | `("gbuffer_videos", "y", "tiled", "tile_size", "tile_stride")` |
+| `output_params` | `("y",)` |
+| `onload_model_names` | `("vae",)` |
+
+### `process` method
+
+```python
+def process(self, pipe, gbuffer_videos, y, tiled, tile_size, tile_stride):
+```
+
+<ParamField path="gbuffer_videos" type="list[list[PIL.Image]] | None" required>
+  A list of G-buffer videos. Each video is itself a list of `PIL.Image` frames (one per frame). Order must match the channel expansion in `expand_patch_embedding`. Pass `None` to skip G-buffer encoding entirely (the unit returns `{}` and leaves `y` unchanged).
+</ParamField>
+
+<ParamField path="y" type="torch.Tensor | None">
+  Existing conditioning latent tensor of shape `[1, C, T, H, W]`, or `None`. G-buffer latents are prepended before any existing `y` channels.
+</ParamField>
+
+<ParamField path="tiled" type="bool">
+  Whether to use tiled VAE encoding. Recommended for high-resolution inputs.
+</ParamField>
+
+<ParamField path="tile_size" type="tuple[int, int]">
+  Spatial tile size for tiled encoding, e.g. `(30, 52)`.
+</ParamField>
+
+<ParamField path="tile_stride" type="tuple[int, int]">
+  Tile stride, e.g. `(15, 26)`.
+</ParamField>
+
+**Returns:** `{"y": gbuffer_latents}` where `gbuffer_latents` has shape `[1, N*16 + C_existing, T, H, W]`.
+
+### Full class definition
+
+```python
+class WanVideoUnit_GBufferEncoder(PipelineUnit):
+    """
+    Encode G-buffer videos (depth, normal, albedo, etc.) via VAE and concat to y.
+    Each G-buffer modality is a list of PIL Images (video frames).
+    gbuffer_videos: list of lists, e.g. [[depth_frame0, ...], [normal_frame0, ...]]
+    Output shape: [1, N*16, T, H, W] where N = number of G-buffer modalities.
+    """
+    def __init__(self):
+        super().__init__(
+            input_params=("gbuffer_videos", "y", "tiled", "tile_size", "tile_stride"),
+            output_params=("y",),
+            onload_model_names=("vae",)
+        )
+
+    def process(self, pipe, gbuffer_videos, y, tiled, tile_size, tile_stride):
+        if gbuffer_videos is None:
+            return {}
+        pipe.load_models_to_device(self.onload_model_names)
+        all_latents = []
+        for gbuffer_video in gbuffer_videos:
+            video_tensor = pipe.preprocess_video(gbuffer_video)
+            latent = pipe.vae.encode(
+                video_tensor, device=pipe.device,
+                tiled=tiled, tile_size=tile_size, tile_stride=tile_stride
+            ).to(dtype=pipe.torch_dtype, device=pipe.device)
+            all_latents.append(latent)
+        gbuffer_latents = torch.cat(all_latents, dim=1)  # [1, N*16, T, H, W]
+        if y is not None:
+            gbuffer_latents = torch.cat([y, gbuffer_latents], dim=1)
+        return {"y": gbuffer_latents}
+```
+
+<Note>
+  The VAE is loaded to the device by calling `pipe.load_models_to_device(self.onload_model_names)` at the start of `process`. When VRAM management is enabled, all other models are offloaded automatically.
+</Note>
+
+---
+
+## Complete setup example
+
+```python
+import torch
+from PIL import Image
+from diffsynth.utils.data import VideoData
+from diffsynth.pipelines.wan_video import WanVideoPipeline, ModelConfig
+from gbuffer_utils import expand_patch_embedding, inject_gbuffer_unit
+
+# 1. Load pipeline
+pipe = WanVideoPipeline.from_pretrained(
+    torch_dtype=torch.bfloat16,
+    device="cuda",
+    model_configs=[
+        ModelConfig("models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors"),
+        ModelConfig("models/Wan-AI/Wan2.1-T2V-1.3B/models_t5_umt5-xxl-enc-bf16.pth"),
+        ModelConfig("models/Wan-AI/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth"),
+    ],
+)
+
+# 2. Expand patch embedding and inject G-buffer unit
+expand_patch_embedding(pipe, num_gbuffers=5)
+inject_gbuffer_unit(pipe)
+
+# 3. Load and resize G-buffer videos
+gbuffer_dir = "datasets/.../clip_0052"
+width, height, num_frames = 832, 480, 81
+gbuffer_videos = []
+for mod in ["albedo", "depth", "metallic", "normal", "roughness"]:
+    frames = VideoData(f"{gbuffer_dir}/{mod}.mp4").raw_data()
+    resized = [f.resize((width, height), Image.LANCZOS) for f in frames[:num_frames]]
+    gbuffer_videos.append(resized)
+
+# 4. Pass gbuffer_videos in inputs_shared when running the pipeline
+inputs_shared["gbuffer_videos"] = gbuffer_videos
+```

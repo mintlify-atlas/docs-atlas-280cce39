@@ -1,0 +1,85 @@
+---
+title: "Environment Setup"
+description: "Set up conda environments for the Inverse Renderer and Game Editing models"
+---
+
+<Warning>
+  The Inverse Renderer and Game Editing models require **separate conda environments**. Installing both into the same environment will cause version conflicts due to incompatible dependencies.
+</Warning>
+
+<Note>
+  A CUDA-capable GPU is required to run both models. Make sure your system has a compatible NVIDIA GPU and that the appropriate CUDA drivers are installed.
+</Note>
+
+<Steps>
+  <Step title="Clone the repository">
+    Clone AlayaRenderer with all submodules:
+
+    ```bash
+    git clone --recurse-submodules https://github.com/ShandaAI/AlayaRenderer.git
+    cd AlayaRenderer
+    ```
+
+    The `--recurse-submodules` flag is required to pull in the `inverse_renderer/` submodule (Cosmos-Transfer1-DiffusionRenderer).
+  </Step>
+
+  <Step title="Set up the Game Editing environment">
+    Create a dedicated conda environment for Game Editing. The `diffsynth` package requires **Python ≥ 3.10.1**.
+
+    ```bash
+    conda create -n alaya-game-editing python=3.10
+    conda activate alaya-game-editing
+    ```
+
+    Install the `diffsynth` package in editable mode from the `game_editing/` directory:
+
+    ```bash
+    cd game_editing
+    pip install -e .
+    ```
+
+    This installs all required dependencies declared in `pyproject.toml`:
+
+    | Package | Notes |
+    |---|---|
+    | `torch>=2.0.0` | Core deep learning framework |
+    | `torchvision` | Vision utilities |
+    | `transformers` | Hugging Face Transformers (T5, etc.) |
+    | `einops` | Tensor operations |
+    | `safetensors` | Checkpoint loading |
+    | `imageio[ffmpeg]` | Video I/O |
+    | `sentencepiece` | Tokenization |
+    | `protobuf` | Serialization |
+    | `modelscope` | ModelScope integration |
+    | `ftfy` | Text normalization |
+    | `pandas` | Data handling |
+    | `accelerate` | Distributed training utilities |
+    | `peft` | Parameter-efficient fine-tuning |
+    | `datasets` | Dataset loading |
+
+    **NPU support (optional):** If you are running on a Huawei Ascend NPU, install the appropriate extras instead:
+
+    ```bash
+    # For aarch64 NPU
+    pip install -e ".[npu_aarch64]"
+
+    # For x86 NPU
+    pip install -e ".[npu]"
+    ```
+
+    These extras pin `torch==2.7.1`, `torch-npu==2.7.1`, and `torchvision==0.22.1`.
+  </Step>
+
+  <Step title="Set up the Inverse Renderer environment">
+    The Inverse Renderer is based on Cosmos-Transfer1-DiffusionRenderer and requires its own separate environment. Follow the instructions inside the `inverse_renderer/` directory:
+
+    ```bash
+    cd inverse_renderer
+    # Follow the README inside this directory for environment setup
+    ```
+
+    <Note>
+      The `inverse_renderer/` submodule mirrors the Cosmos-Transfer1-DiffusionRenderer repository. Refer to that project's documentation for the full installation steps, including any NVIDIA-specific dependencies.
+    </Note>
+  </Step>
+</Steps>

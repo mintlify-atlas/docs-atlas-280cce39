@@ -1,0 +1,108 @@
+---
+title: "Style Reference"
+description: "Built-in lighting styles for Game Editing"
+---
+
+AlayaRenderer ships with eight built-in styles. Each style rewrites the lighting and atmosphere portion of a clip's caption while preserving the original scene content. Styles are defined in `styles.json` and referenced by their key name at the CLI.
+
+## Using styles
+
+```bash
+# Run a single style
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052" \
+  --styles snowy_winter
+
+# Run multiple styles
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052" \
+  --styles original bright_sunny cyberpunk_neon
+
+# Run all styles (default — omit --styles)
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052"
+```
+
+Pass style key names directly to `--styles`. Key names are case-sensitive and must match entries in the active styles JSON.
+
+---
+
+## Built-in styles
+
+| Key | Prompt |
+|---|---|
+| `original` | *(uses the original caption from the CSV unchanged)* |
+| `bright_sunny` | the scene is bathed in bright, warm golden sunlight under a clear blue sky, creating a serene and radiant atmosphere. |
+| `snowy_winter` | the scene is set in a frozen, snow-covered environment under cold, pale winter light with falling snowflakes, creating a silent and ethereal winter wonderland atmosphere. |
+| `sunset_dramatic` | the scene is bathed in dramatic sunset light under a deep orange and crimson sky, with long shadows and volumetric god rays, creating an epic and cinematic atmosphere. |
+| `cyberpunk_neon` | the scene is illuminated by vibrant pink and blue neon lights with glowing holographic particles and electric haze, creating a futuristic cyberpunk atmosphere. |
+| `underwater` | the scene is submerged deep underwater under soft, filtered aquamarine light, with shimmering caustics and drifting bubbles, creating a mysterious and tranquil deep-sea atmosphere. |
+| `autumn_warm` | the scene is filled with vibrant autumn foliage and golden and crimson fallen leaves under warm amber afternoon light, creating a cozy and nostalgic autumn atmosphere. |
+| `moonlit_night` | the scene is set under a brilliant full moon, bathed in cool silver moonlight with fireflies dancing in the darkness and stars visible overhead, creating a mystical and enchanting nighttime atmosphere. |
+
+---
+
+## The `original` style
+
+The `original` style has a `null` value in `styles.json`. When the style hint is `null`, the pipeline uses the original caption from `metadata_with_captions.csv` unchanged — no lighting language is added or replaced. This is useful as a baseline for comparing re-lit outputs against the unmodified reconstruction.
+
+```json
+{
+  "original": null
+}
+```
+
+---
+
+## Prompt template convention
+
+Non-null style hints follow a consistent sentence structure:
+
+```
+the scene is [setting] under [lighting], with [details], creating a [mood] atmosphere.
+```
+
+The script splices this hint into the original caption by replacing the existing lighting clause. It searches for patterns like `; the scene is ...` or `, creating a ... atmosphere` and keeps only the content/action part of the original, then appends the style hint.
+
+This means you can write custom style hints using the same convention and they will integrate cleanly with captions that follow the standard format.
+
+---
+
+## Full `styles.json`
+
+```json
+{
+    "original": null,
+    "bright_sunny": "the scene is bathed in bright, warm golden sunlight under a clear blue sky, creating a serene and radiant atmosphere.",
+    "snowy_winter": "the scene is set in a frozen, snow-covered environment under cold, pale winter light with falling snowflakes, creating a silent and ethereal winter wonderland atmosphere.",
+    "sunset_dramatic": "the scene is bathed in dramatic sunset light under a deep orange and crimson sky, with long shadows and volumetric god rays, creating an epic and cinematic atmosphere.",
+    "cyberpunk_neon": "the scene is illuminated by vibrant pink and blue neon lights with glowing holographic particles and electric haze, creating a futuristic cyberpunk atmosphere.",
+    "underwater": "the scene is submerged deep underwater under soft, filtered aquamarine light, with shimmering caustics and drifting bubbles, creating a mysterious and tranquil deep-sea atmosphere.",
+    "autumn_warm": "the scene is filled with vibrant autumn foliage and golden and crimson fallen leaves under warm amber afternoon light, creating a cozy and nostalgic autumn atmosphere.",
+    "moonlit_night": "the scene is set under a brilliant full moon, bathed in cool silver moonlight with fireflies dancing in the darkness and stars visible overhead, creating a mystical and enchanting nighttime atmosphere."
+}
+```
+
+---
+
+## Custom styles
+
+You can define your own styles by creating a JSON file with the same format and passing it via `--styles_json`:
+
+```bash
+python inference_gbuffer_caption.py \
+  --clip_dir "2025-12-28 15-53-24/clip_0052" \
+  --styles_json my_styles.json \
+  --styles volcanic foggy_dawn
+```
+
+```json
+{
+    "volcanic": "the scene is lit by the fierce glow of erupting lava under a sky choked with ash and embers, creating a hellish and apocalyptic atmosphere.",
+    "foggy_dawn": "the scene is shrouded in a pale morning mist under a soft, diffuse dawn light, with dew-covered surfaces and barely visible silhouettes, creating a quiet and mysterious atmosphere."
+}
+```
+
+<Tip>
+  Follow the `the scene is [setting] under [lighting], with [details], creating a [mood] atmosphere.` template to ensure your custom hints splice cleanly into existing captions.
+</Tip>

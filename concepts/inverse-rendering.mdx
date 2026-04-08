@@ -1,0 +1,57 @@
+---
+title: "Inverse rendering"
+description: "How AlayaRenderer decomposes RGB video into physical material channels"
+---
+
+Inverse rendering is the process of working backwards from a captured image or video to recover the underlying physical properties of the scene — the material attributes that a forward renderer would use to produce that image. AlayaRenderer's Inverse Renderer does this for video, producing five synchronized G-buffer channels from a single RGB input.
+
+## What the model does
+
+Given an RGB video, the Inverse Renderer outputs five video streams, each encoding a different intrinsic surface property:
+
+| Channel | What it encodes |
+|---|---|
+| **Albedo** | The base diffuse color of each surface, stripped of all lighting effects. Essentially the "true" color of the material under neutral illumination. |
+| **Normal** | The surface orientation at each pixel, encoded as an RGB triplet (X, Y, Z components mapped to R, G, B). Used by the forward renderer to compute how light reflects off curved or textured surfaces. |
+| **Depth** | The distance from the camera to the surface at each pixel. Provides geometry cues for parallax, occlusion, and perspective-correct relighting. |
+| **Roughness** | How microscopically rough the surface is, from smooth/mirror-like (0) to fully matte (1). Controls the sharpness of specular highlights. |
+| **Metallic** | Whether a surface is a conductor (metal) or dielectric (non-metal), from non-metallic (0) to fully metallic (1). Determines whether specular reflections are tinted by the albedo color. |
+
+All five channels are temporally synchronized with the original RGB video — each frame of each G-buffer corresponds exactly to the same frame in the input.
+
+## Base model
+
+The Inverse Renderer is fine-tuned from [Cosmos-Transfer1-DiffusionRenderer](https://github.com/nv-tlabs/cosmos-transfer1-diffusion-renderer) (7B parameters), following the [DiffusionRenderer](https://research.nvidia.com/labs/toronto-ai/DiffusionRenderer/) approach developed by NVIDIA Toronto AI Lab. DiffusionRenderer demonstrated that large video diffusion models can be fine-tuned to predict physically meaningful G-buffer channels with temporal consistency, which AlayaRenderer extends to AAA game footage.
+
+<Note>
+  The fine-tuned checkpoint replaces the base model weights under:
+
+  ```
+  inverse_renderer/checkpoints/Diffusion_Renderer_Inverse_Cosmos_7B
+  ```
+
+  Download the checkpoint from [HuggingFace (Brian9999/world_inverse_renderer)](https://huggingface.co/Brian9999/world_inverse_renderer/tree/main) and place it in that directory.
+</Note>
+
+## Output format
+
+The model outputs five video channels alongside the original input:
+
+```
+input/
+├── rgb.mp4              # original input
+output/
+├── albedo.mp4           # diffuse base color
+├── normal.mp4           # surface orientation
+├── depth.mp4            # camera-space depth
+├── roughness.mp4        # surface roughness
+└── metallic.mp4         # metallic fraction
+```
+
+Each output video has the same resolution, frame rate, and duration as the input. The channels share consistent temporal structure, so they can be fed directly as a synchronized set to the Game Editing model.
+
+## How it fits into the pipeline
+
+The five G-buffer videos produced here become the conditioning input for the Game Editing stage. They carry all the geometric and material information the Game Editing model needs to re-synthesize the scene under a new lighting condition — without needing to re-run the Inverse Renderer.
+
+See [Architecture overview](/concepts/overview) for the full end-to-end flow, or [Game editing](/concepts/game-editing) for how the G-buffers are consumed downstream.

@@ -1,0 +1,114 @@
+---
+title: "Running Game Editing"
+description: "Synthesize stylized RGB video from G-buffers and a text prompt"
+---
+
+The Game Editing pipeline takes a directory of G-buffer videos and a text prompt describing the target lighting and atmosphere, then synthesizes a photorealistic stylized RGB video using the fine-tuned Wan2.1 1.3B model.
+
+<Steps>
+  <Step title="Activate the Game Editing environment">
+    Make sure you are using the conda environment created during [environment setup](/guides/environment-setup):
+
+    ```bash
+    conda activate alaya-game-editing
+    ```
+  </Step>
+
+  <Step title="Prepare the G-buffer directory">
+    Your G-buffer directory must contain the five channel videos produced by the Inverse Renderer. The inference script looks for files named `{modality}.mp4`:
+
+    ```
+    test_dataset/
+    ├── albedo.mp4
+    ├── depth.mp4
+    ├── metallic.mp4
+    ├── normal.mp4
+    └── roughness.mp4
+    ```
+
+    Pass this directory path to `--gbuffer_dir`. The script resolves both `{mod}.mp4` and legacy `{clip_name}_{mod}.mp4` naming for backward compatibility.
+  </Step>
+
+  <Step title="Run inference">
+    Navigate to the `game_editing/` directory and run the inference script. The example below renders a snowy winter style:
+
+    ```bash
+    cd game_editing
+
+    CUDA_VISIBLE_DEVICES=0 python \
+        examples/wanvideo/model_inference/inference_gbuffer_caption.py \
+        --checkpoint models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors \
+        --gpu 0 \
+        --style snowy_winter \
+        --prompt "the scene is set in a frozen, snow-covered environment under cold, pale winter light with falling snowflakes, creating a silent and ethereal winter wonderland atmosphere." \
+        --gbuffer_dir test_dataset \
+        --save_dir outputs/ \
+        --num_frames 81 --height 480 --width 832
+    ```
+
+    Key arguments:
+
+    | Argument | Description |
+    |---|---|
+    | `--checkpoint` | Path to the fine-tuned `.safetensors` checkpoint |
+    | `--gpu` | GPU index to use |
+    | `--style` | Style name (used for output file naming) |
+    | `--prompt` | Full text prompt describing target lighting and atmosphere |
+    | `--gbuffer_dir` | Path to directory containing the five G-buffer `.mp4` files |
+    | `--save_dir` | Output directory for rendered videos |
+    | `--num_frames` | Number of frames to render (default: 81) |
+    | `--height` | Output video height in pixels (default: 480) |
+    | `--width` | Output video width in pixels (default: 832) |
+
+    <Tip>
+      For high-resolution outputs, tiled inference is enabled by default in the script (`tiled=True`, `tile_size=(30, 52)`, `tile_stride=(15, 26)`). This reduces peak VRAM usage by processing the video in overlapping spatial tiles during both encoding and decoding.
+    </Tip>
+  </Step>
+
+  <Step title="Find the output video">
+    Rendered videos are saved under `--save_dir` in a subdirectory named after the clip. The output file is named `epoch{N}_{style}.mp4`, where `N` is the model epoch number:
+
+    ```
+    outputs/
+    └── <session>_<clip>/
+        ├── epoch27_snowy_winter.mp4
+        └── prompts.txt           # log of prompts and settings used
+    ```
+
+    The `prompts.txt` log records the original caption, all style prompts, and inference settings for reproducibility.
+  </Step>
+</Steps>
+
+## Running all styles across multiple GPUs
+
+To render multiple styles simultaneously, omit `--gpu`, `--style`, and `--prompt`. The script launches one subprocess per style, distributed across available GPUs in round-robin order.
+
+<Note>
+  Multi-GPU mode looks up the clip's original caption from `metadata_with_captions.csv` (via `--caption_csv`). The caption is required to construct per-style prompts. If you are using a custom G-buffer directory that is not part of the standard dataset, you must supply a compatible caption CSV or use single-GPU mode with an explicit `--prompt`.
+</Note>
+
+```bash
+cd game_editing
+
+python \
+    examples/wanvideo/model_inference/inference_gbuffer_caption.py \
+    --checkpoint models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors \
+    --clip_dir "2025-12-28 15-53-24/clip_0052" \
+    --save_dir outputs/ \
+    --num_frames 81 --height 480 --width 832 \
+    --num_gpus 4
+```
+
+To run only a subset of styles, use `--styles`:
+
+```bash
+python \
+    examples/wanvideo/model_inference/inference_gbuffer_caption.py \
+    --checkpoint models/train/Wan2.1-T2V-1.3B_gbuffer/model.safetensors \
+    --clip_dir "2025-12-28 15-53-24/clip_0052" \
+    --save_dir outputs/ \
+    --styles bright_sunny sunset_dramatic cyberpunk_neon \
+    --num_gpus 3
+```
+
+In multi-GPU mode, style-to-GPU assignment is `gpu_id % num_gpus`, so three styles map to GPUs 0, 1, and 2 respectively.
